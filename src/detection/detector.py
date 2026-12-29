@@ -199,6 +199,7 @@ class OnnxYoloDetector(BaseDetector):
         iou_threshold: float = 0.45,
         num_threads: int = 4,
     ) -> None:
+        import ast
         import onnxruntime as ort
 
         self.model_path = Path(model_path)
@@ -210,12 +211,6 @@ class OnnxYoloDetector(BaseDetector):
         self.imgsz = int(imgsz)
         self.conf_threshold = float(conf_threshold)
         self.iou_threshold = float(iou_threshold)
-        self.target_class_ids = {
-            cid for cid, cname in COCO_CLASSES.items() if cname in set(target_classes)
-        }
-        if not self.target_class_ids:
-            # Allow numeric class ids as strings if custom model is used
-            self.target_class_ids = {int(c) for c in target_classes if str(c).isdigit()}
 
         sess_opts = ort.SessionOptions()
         sess_opts.intra_op_num_threads = max(1, int(num_threads))
@@ -230,6 +225,59 @@ class OnnxYoloDetector(BaseDetector):
         in_shape = self.session.get_inputs()[0].shape
         if len(in_shape) == 4 and isinstance(in_shape[2], int) and in_shape[2] > 0:
             self.imgsz = int(in_shape[2])
+
+        # Load class names embedded in Ultralytics ONNX metadata (supports custom fine-tuned models)
+        self.class_names: dict[int, str] = {}
+        meta_map = self.session.get_modelmeta().custom_metadata_map or {}
+        raw_names = meta_map.get("names")
+        if raw_names:
+            try:
+                parsed = ast.literal_eval(raw_names)
+                if isinstance(parsed, dict):
+                    self.class_names = {int(k): str(v) for k, v in parsed.items()}
+                elif isinstance(parsed, (list, tuple)):
+                    self.class_names = {i: str(v) for i, v in enumerate(parsed)}
+            except Exception:
+                self.class_names = {}
+
+        # Infer output class count to distinguish 80-class COCO vs custom fine-tuned models
+        out_shape = self.session.get_outputs()[0].shape
+        num_classes = None
+        if len(out_shape) == 3 and isinstance(out_shape[1], int) and isinstance(out_shape[2], int):
+            c_dim = min(out_shape[1], out_shape[2])
+            if c_dim >= 5:
+                num_classes = c_dim - 4
+
+        if not self.class_names:
+            if num_classes is not None and num_classes < 80:
+                fallback_name = str(target_classes[0]) if target_classes else "target"
+                self.class_names = {i: (fallback_name if i == 0 else f"class_{i}") for i in range(num_classes)}
+            else:
+                self.class_names = dict(COCO_CLASSES)
+
+        self.target_class_ids = self._resolve_target_class_ids(target_classes, self.class_names, num_classes)
+
+    @staticmethod
+    def _resolve_target_class_ids(
+        target_classes: Sequence[str],
+        class_names: dict[int, str],
+        num_classes: int | None = None,
+    ) -> set[int]:
+        """Resolve target class names/ids cleanly for both 80-class COCO and custom fine-tuned models."""
+        if not target_classes:
+            return set()
+        wanted = set(target_classes)
+        matched = {cid for cid, cname in class_names.items() if cname in wanted}
+        if matched:
+            return matched
+        numeric = {int(c) for c in target_classes if str(c).isdigit()}
+        if numeric:
+            return numeric
+        # For a single-class custom fine-tuned model (e.g. 0: closed_laptop), don't drop class 0
+        # even if YAML still says target_classes: ["laptop"]
+        if len(class_names) == 1 or num_classes == 1:
+            return {next(iter(class_names.keys()), 0)}
+        return set()
 
     def _letterbox(self, img: np.ndarray) -> tuple[np.ndarray, float, float, float]:
         h, w = img.shape[:2]
@@ -301,7 +349,7 @@ class OnnxYoloDetector(BaseDetector):
         results: list[Detection] = []
         for idx in np.array(indices).flatten():
             cid = int(class_ids[idx])
-            cname = COCO_CLASSES.get(cid, str(cid))
+            cname = self.class_names.get(cid, COCO_CLASSES.get(cid, str(cid)))
             results.append(
                 _make_detection(
                     x1[idx],

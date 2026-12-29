@@ -96,3 +96,24 @@ python scripts/evaluate_session.py --sim-all --config config/track_15m_3cam_sim.
 # 验证任意可配置轨道距离（例如 10m / 25m）
 python scripts/evaluate_session.py --sim-all --track-length 25.0 --output reports/sim_benchmark_25m.html
 ```
+
+---
+
+## 五、现场目标极轻量微调（自动抽帧 → 本地标注 → 微调并导出 ONNX）
+
+针对通用 COCO 权重难以识别的目标形态（例如**合盖平放的笔记本**、特殊料架或真实重轨），项目内置了零外部标注工具依赖的一站式微调流程（40~60 帧即可在几分钟内完成微调）：
+
+1. **自动抽帧**（自动跳过静止重复帧，支持直接读取录像目录或任意 `.mp4`）：
+   ```bash
+   .venv/bin/python scripts/extract_frames.py --input recordings/<session_id> --output datasets/closed_laptop --target-frames 60
+   ```
+2. **启动本地 Web 标注台**（打开 `http://127.0.0.1:8090`，支持左键框选、拖框平移、`C` 键复制上一帧框、`X` 键标为空背景负样本，标完点击右上角「划分 Train/Val」）：
+   ```bash
+   .venv/bin/python scripts/annotate_dataset.py --dataset datasets/closed_laptop --port 8090
+   ```
+3. **一键微调训练并导出纯 CPU ONNX**（macOS 自动启用 Apple Silicon `mps` 加速，首次训练前安装 `ultralytics`）：
+   ```bash
+   .venv/bin/python -m pip install ultralytics onnx onnxslim
+   .venv/bin/python scripts/train_finetune.py --dataset datasets/closed_laptop --epochs 60 --imgsz 480 --apply-config config/track_15m_3cam_corridor.yaml
+   ```
+   训练完成后自动导出 `models/closed_laptop_yolo11n.onnx` 并回写配置，直接重启跟踪服务即可生效。
