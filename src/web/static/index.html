@@ -1,0 +1,802 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3 摄像头跨镜跟踪与方向判断控制台（PoC）</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --panel: #111827;
+      --panel-2: #1e293b;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --blue: #38bdf8;
+      --green: #34d399;
+      --amber: #fbbf24;
+      --red: #f87171;
+      --purple: #c084fc;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      font-size: 13.5px;
+      line-height: 1.5;
+    }
+    header {
+      background: #0f172a;
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 15px; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px var(--green); }
+    .dot.rec { background: var(--red); box-shadow: 0 0 10px var(--red); animation: pulse 1s infinite; }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+    .metrics { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    .metric-chip {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      color: #cbd5e1;
+    }
+    .metric-chip strong { color: var(--blue); }
+
+    .toolbar {
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+    .group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .group-label { font-size: 12px; color: var(--muted); font-weight: 700; }
+
+    input, select, button {
+      font-family: inherit;
+      font-size: 12.5px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--text);
+      padding: 6px 10px;
+    }
+    button { cursor: pointer; font-weight: 600; transition: background 0.15s, border-color 0.15s; }
+    button:hover { border-color: var(--blue); }
+    .btn-primary { background: #0284c7; border-color: #0284c7; color: #fff; }
+    .btn-primary:hover { background: #0369a1; }
+    .btn-danger { background: #b91c1c; border-color: #dc2626; color: #fff; }
+    .btn-danger:hover { background: #991b1b; }
+    .btn-success { background: #047857; border-color: #059669; color: #fff; }
+    .btn-success:hover { background: #065f46; }
+
+    main { max-width: 1520px; margin: 0 auto; padding: 16px 20px 36px; display: flex; flex-direction: column; gap: 16px; }
+
+    .cam-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .card-head {
+      padding: 9px 12px;
+      background: #0f172a;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12.5px;
+      font-weight: 700;
+    }
+    .cam-img {
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: #020617;
+      object-fit: contain;
+      display: block;
+    }
+    .pill {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      border: 1px solid transparent;
+    }
+    .pill-ok { background: rgba(5, 150, 105, 0.2); color: var(--green); border-color: rgba(52, 211, 153, 0.4); }
+    .pill-warn { background: rgba(217, 119, 6, 0.2); color: var(--amber); border-color: rgba(251, 191, 36, 0.4); }
+    .pill-err { background: rgba(220, 38, 38, 0.22); color: var(--red); border-color: rgba(248, 113, 113, 0.45); }
+    .pill-info { background: rgba(2, 132, 199, 0.2); color: var(--blue); border-color: rgba(56, 189, 248, 0.4); }
+
+    /* Minimap */
+    .minimap-wrap { padding: 12px 16px; }
+    .minimap-svg { width: 100%; height: 152px; display: block; background: #0f172a; border-radius: 8px; border: 1px solid #1e293b; }
+
+    /* Bottom tables */
+    .bottom-grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 14px; }
+    .table-wrap { max-height: 290px; overflow: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { padding: 8px 10px; border-bottom: 1px solid #1e293b; text-align: left; }
+    th { position: sticky; top: 0; background: #0f172a; color: var(--muted); font-size: 11.5px; }
+    tr.alert-row { background: rgba(220, 38, 38, 0.14); }
+
+    /* Calibration Modal */
+    dialog.cal-modal {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 0;
+      width: min(94vw, 940px);
+      max-height: 92vh;
+      background: var(--panel);
+      color: var(--text);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.7);
+      overflow: hidden;
+    }
+    dialog.cal-modal::backdrop { background: rgba(2, 6, 23, 0.78); backdrop-filter: blur(3px); }
+    .modal-body { padding: 14px 16px; display: grid; grid-template-columns: 1.45fr 1fr; gap: 14px; max-height: calc(92vh - 54px); overflow: auto; }
+    .canvas-box { position: relative; background: #020617; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+    #calCanvas { width: 100%; height: auto; display: block; cursor: crosshair; }
+    .pt-row { display: grid; grid-template-columns: 36px 1fr 1fr 1fr; gap: 6px; align-items: center; margin-bottom: 6px; font-size: 12px; }
+    .pt-row input { width: 100%; padding: 4px 6px; }
+    .hint { font-size: 12px; color: var(--muted); margin: 0 0 10px; }
+
+    @media (max-width: 1060px) {
+      .cam-grid, .bottom-grid, .modal-body { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span class="dot" id="statusDot"></span>
+      <span>3 摄像头跨镜跟踪与方向判断原型台（PoC）</span>
+      <span class="pill pill-info" id="modeBadge">LIVE</span>
+    </div>
+    <div class="metrics">
+      <span class="metric-chip">轨道距离: <strong id="mTrackLen">15.0 m</strong></span>
+      <span class="metric-chip">纯CPU耗时: <strong id="mInferMs">0 ms</strong></span>
+      <span class="metric-chip">3路同步偏移: <strong id="mSkewMs">0 ms</strong></span>
+      <span class="metric-chip">重叠区拼接误差: <strong id="mOvErr">0 cm</strong></span>
+      <span class="metric-chip">时间戳: <strong id="mTime">0.0 s</strong></span>
+    </div>
+  </header>
+
+  <section class="toolbar">
+    <!-- Recording Controls -->
+    <div class="group">
+      <span class="group-label">同步录像:</span>
+      <input type="text" id="recTag" value="field_test" placeholder="录像标签..." style="width:130px" />
+      <button class="btn-danger" id="btnRecStart" type="button">● 开始3路同步录像</button>
+      <button class="btn-primary" id="btnRecStop" type="button" style="display:none">■ 停止录像</button>
+      <span class="pill pill-err" id="recBadge" style="display:none">REC 0 帧</span>
+    </div>
+
+    <!-- Offline Replay Controls -->
+    <div class="group">
+      <span class="group-label">离线回放:</span>
+      <select id="replaySelect" style="max-width:210px"></select>
+      <select id="replaySpeed">
+        <option value="0.5">0.5x</option>
+        <option value="1.0" selected>1.0x</option>
+        <option value="2.0">2.0x</option>
+      </select>
+      <button class="btn-success" id="btnReplayStart" type="button">▶ 回放</button>
+      <button id="btnPause" type="button">暂停/继续</button>
+      <button id="btnStep" type="button">单步 +1</button>
+      <button id="btnBackLive" type="button" style="display:none">返回实时</button>
+      <span class="metric-chip" id="replayProgress" style="display:none">0 / 0</span>
+    </div>
+
+    <!-- Simulation Controls (shown only when running in sim mode) -->
+    <div class="group" id="simControls" style="display:none">
+      <span class="group-label">仿真场景:</span>
+      <select id="simScenario"></select>
+      <span id="simLengthWrap" style="display:inline-flex;align-items:center;gap:4px;">
+        <input type="number" id="simLength" value="15" min="5" max="50" step="1" style="width:68px" title="轨道长度(米)" />
+        <span style="font-size:12px;color:var(--muted)">m</span>
+      </span>
+      <button class="btn-primary" id="btnApplySim" type="button">切换</button>
+    </div>
+  </section>
+
+  <main>
+    <!-- 3 Camera Streams -->
+    <section class="cam-grid" id="camGrid">
+      <article class="card">
+        <div class="card-head">
+          <span>📷 cam_1 <span class="pill pill-ok" id="health_cam_1">--</span></span>
+          <button type="button" onclick="openCalibration('cam_1')">4 点共面标定</button>
+        </div>
+        <img class="cam-img" src="/stream/cam_1" alt="cam_1 实时画面" />
+      </article>
+      <article class="card">
+        <div class="card-head">
+          <span>📷 cam_2 <span class="pill pill-ok" id="health_cam_2">--</span></span>
+          <button type="button" onclick="openCalibration('cam_2')">4 点共面标定</button>
+        </div>
+        <img class="cam-img" src="/stream/cam_2" alt="cam_2 实时画面" />
+      </article>
+      <article class="card">
+        <div class="card-head">
+          <span>📷 cam_3 <span class="pill pill-ok" id="health_cam_3">--</span></span>
+          <button type="button" onclick="openCalibration('cam_3')">4 点共面标定</button>
+        </div>
+        <img class="cam-img" src="/stream/cam_3" alt="cam_3 实时画面" />
+      </article>
+    </section>
+
+    <!-- Global 0m ~ L m Minimap / U-Line Heavy Rail Floorplan -->
+    <section class="card">
+      <div class="card-head">
+        <span id="mapTitle">全局物理轨道实时态势（0.0m ~ <span id="mapLenLabel">15.0</span>m · 跨镜无缝接力视图）</span>
+        <span id="mapLegend" style="font-size:11.5px;color:var(--muted)">橙色带 = 跨镜重叠交接区 · 箭头 = 实时运动方向 · 红闪 = 同质目标换位冲突告警</span>
+      </div>
+      <div class="minimap-wrap">
+        <svg class="minimap-svg" id="minimapSvg" viewBox="0 0 1200 152" preserveAspectRatio="none"></svg>
+      </div>
+    </section>
+
+    <!-- Tracks & Events -->
+    <section class="bottom-grid">
+      <article class="card">
+        <div class="card-head">
+          <span>活跃全局目标列表</span>
+          <span class="pill pill-info" id="activeCount">0 个目标</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>全局 ID</th>
+                <th>物理位置 (s)</th>
+                <th>速度 (m/s)</th>
+                <th>方向状态</th>
+                <th>当前主相机</th>
+                <th>风险状态</th>
+              </tr>
+            </thead>
+            <tbody id="tracksBody">
+              <tr><td colspan="6" style="color:var(--muted)">暂无活跃目标</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <span>跨镜交接 / 折返 / 冲突事件流</span>
+          <span style="font-size:11.5px;color:var(--muted)">最新 30 条</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>时间</th>
+                <th>事件类型</th>
+                <th>ID</th>
+                <th>位置</th>
+                <th>说明</th>
+              </tr>
+            </thead>
+            <tbody id="eventsBody">
+              <tr><td colspan="5" style="color:var(--muted)">等待事件...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+  </main>
+
+  <!-- Native 4-Point Co-planar Calibration Dialog -->
+  <dialog class="cal-modal" id="calModal" closedby="any">
+    <div class="card-head">
+      <span id="calModalTitle">载体共面 4 点单应性标定</span>
+      <button type="button" id="calCloseBtn">关闭 ✕</button>
+    </div>
+    <div class="modal-body">
+      <div>
+        <p class="hint">将载有笔记本的小推车/滑板依次推到该相机视野的 4 个刻度点，按顺序在左侧画面上点击<strong>笔记本底部中心</strong>（依次 P1 → P2 → P3 → P4）。</p>
+        <div class="canvas-box">
+          <canvas id="calCanvas" width="640" height="360"></canvas>
+        </div>
+        <div style="margin-top:8px;display:flex;gap:8px;">
+          <button type="button" id="btnRefreshSnap">刷新当前画面</button>
+          <button type="button" id="btnResetPts">清空重选 4 点</button>
+        </div>
+      </div>
+      <div>
+        <div style="font-weight:700;margin-bottom:8px;">4 点坐标对照（像素 ↔ 世界米数）</div>
+        <div class="pt-row" style="color:var(--muted);font-weight:700;">
+          <span>点号</span><span>像素 (u, v)</span><span>纵向 s (m)</span><span>横向 y (m)</span>
+        </div>
+        <div id="calPointsForm"></div>
+        <div style="margin-top:12px;display:flex;gap:8px;align-items:center;">
+          <button type="button" class="btn-primary" id="btnSaveCal">保存标定并热生效</button>
+          <span id="calFeedback" style="font-size:12px;color:var(--green)"></span>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <script>
+    const PALETTE = ['#38bdf8', '#34d399', '#fbbf24', '#c084fc', '#f87171', '#2dd4bf'];
+    let lastState = null;
+    let simOptionsPopulated = false;
+
+    async function fetchJSON(url, opts = {}) {
+      const res = await fetch(url, opts);
+      if (!res.ok) throw new Error(await res.text());
+      return res.json();
+    }
+
+    async function refreshRecordings() {
+      try {
+        const list = await fetchJSON('/api/recordings');
+        const sel = document.getElementById('replaySelect');
+        const prev = sel.value;
+        sel.innerHTML = '';
+        if (!list.length) {
+          sel.innerHTML = '<option value="">(暂无录像)</option>';
+          return;
+        }
+        for (const item of list) {
+          const opt = document.createElement('option');
+          opt.value = item.session_id;
+          opt.textContent = `${item.session_id} (${item.frames}帧)`;
+          sel.appendChild(opt);
+        }
+        if (prev) sel.value = prev;
+      } catch {}
+    }
+
+    function railThermalColor(tempC) {
+      if (tempC >= 720) return '#fb923c';
+      if (tempC >= 460) return '#f59e0b';
+      if (tempC >= 220) return '#eab308';
+      return '#38bdf8';
+    }
+
+    function renderHeavyRailMinimap(st) {
+      const svg = document.getElementById('minimapSvg');
+      const layout = st.sim_layout;
+      svg.setAttribute('viewBox', '0 0 1200 390');
+      svg.style.height = '360px';
+
+      const L = Math.max(layout.plant_length_m || 420, 1);
+      const W = Math.max(layout.plant_width_m || 255, 1);
+      const padL = 44, padR = 34, padT = 26, padB = 28;
+      const drawW = 1200 - padL - padR;
+      const drawH = 390 - padT - padB;
+      const sx = (x) => padL + Math.max(0, Math.min(1, x / L)) * drawW;
+      const sy = (y) => padT + Math.max(0, Math.min(1, y / W)) * drawH;
+
+      let parts = [];
+      // Subtle thermal gradient definition for the 200m cooling bed
+      parts.push(`<defs>
+        <linearGradient id="cbGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="rgba(249,115,22,0.22)"/>
+          <stop offset="45%" stop-color="rgba(234,179,8,0.12)"/>
+          <stop offset="100%" stop-color="rgba(56,189,248,0.16)"/>
+        </linearGradient>
+      </defs>`);
+
+      // Subtle 3-camera coverage boxes
+      const camBoxes = [
+        { id: 'cam_1', x0: 0, x1: 420, y0: 0, y1: 105, col: '#38bdf8' },
+        { id: 'cam_2', x0: 290, x1: 420, y0: 60, y1: 245, col: '#c084fc' },
+        { id: 'cam_3', x0: 0, x1: 420, y0: 165, y1: 255, col: '#34d399' },
+      ];
+      for (const cb of camBoxes) {
+        parts.push(`<rect x="${sx(cb.x0)}" y="${sy(cb.y0)}" width="${sx(cb.x1)-sx(cb.x0)}" height="${sy(cb.y1)-sy(cb.y0)}" fill="none" stroke="${cb.col}" stroke-opacity="0.28" stroke-dasharray="6 4" rx="4"/>`);
+        parts.push(`<text x="${sx(cb.x0)+6}" y="${sy(cb.y0)+13}" fill="${cb.col}" opacity="0.7" font-size="10.5">${cb.id}</text>`);
+      }
+
+      // 200m Cooling Bed buffer
+      const bed = layout.cooling_bed;
+      parts.push(`<rect x="${sx(bed.x_min)}" y="${sy(bed.y_min)}" width="${sx(bed.x_max)-sx(bed.x_min)}" height="${sy(bed.y_max)-sy(bed.y_min)}" fill="url(#cbGrad)" stroke="#475569" stroke-width="1.5" rx="4"/>`);
+      for (const cx of [325, 348, 372, 395]) {
+        parts.push(`<line x1="${sx(cx)}" y1="${sy(bed.y_min)}" x2="${sx(cx)}" y2="${sy(bed.y_max)}" stroke="#475569" stroke-dasharray="5 5" opacity="0.55"/>`);
+      }
+      parts.push(`<text x="${sx(360)}" y="${sy(110)}" text-anchor="middle" fill="#cbd5e1" font-size="12" font-weight="700" opacity="0.65">步进链式冷床缓冲区 (200m 宽 · 横向逐级冷却 ↓)</text>`);
+
+      // Top roller (+X) & Bottom return roller (-X) & Line 1/2 branches
+      parts.push(`<line x1="${sx(0)}" y1="${sy(layout.y_top_roller)}" x2="${sx(410)}" y2="${sy(layout.y_top_roller)}" stroke="#64748b" stroke-width="5" opacity="0.55"/>`);
+      parts.push(`<line x1="${sx(layout.x_branch_start)}" y1="${sy(layout.y_bottom_return)}" x2="${sx(410)}" y2="${sy(layout.y_bottom_return)}" stroke="#64748b" stroke-width="5" opacity="0.55"/>`);
+      parts.push(`<polyline points="${sx(layout.x_branch_start)},${sy(layout.y_bottom_return)} ${sx(97)},${sy(layout.y_line_1)} ${sx(0)},${sy(layout.y_line_1)}" fill="none" stroke="#34d399" stroke-width="4" opacity="0.5"/>`);
+      parts.push(`<polyline points="${sx(layout.x_branch_start)},${sy(layout.y_bottom_return)} ${sx(97)},${sy(layout.y_line_2)} ${sx(0)},${sy(layout.y_line_2)}" fill="none" stroke="#22d3ee" stroke-width="4" opacity="0.5"/>`);
+
+      // Flow direction guide arrows
+      parts.push(`<text x="${sx(200)}" y="${sy(layout.y_top_roller)-10}" text-anchor="middle" fill="#fb923c" font-size="11" font-weight="700">轧后热钢入冷床 →→</text>`);
+      parts.push(`<text x="${sx(220)}" y="${sy(layout.y_bottom_return)+26}" text-anchor="middle" fill="#38bdf8" font-size="11" font-weight="700">←← 回走精整：矫直 → 表检 → 探伤 → 冲孔 → 分流 1/2 号线</text>`);
+
+      // Process station boxes
+      for (const stn of (layout.stations || [])) {
+        const x0 = sx(stn.x - stn.w / 2), x1 = sx(stn.x + stn.w / 2);
+        const y0 = sy(stn.y - stn.h / 2), y1 = sy(stn.y + stn.h / 2);
+        parts.push(`<rect x="${x0}" y="${y0}" width="${Math.max(12, x1-x0)}" height="${Math.max(12, y1-y0)}" rx="4" fill="rgba(15,23,42,0.72)" stroke="${stn.color}" stroke-width="1.2"/>`);
+        const lblY = stn.id === 'line_2' ? y1 + 13 : (stn.id === 'furnace' ? y0 - 4 : y0 - 5);
+        parts.push(`<text x="${(x0+x1)/2}" y="${lblY}" text-anchor="middle" fill="${stn.color}" font-size="11" font-weight="700">${stn.label}</text>`);
+      }
+
+      // Active 100m x 0.10m steel rails
+      const halfLen = (layout.rail_length_m || 100) / 2;
+      for (const trk of (st.tracks || [])) {
+        const col = trk.conflict_alert ? '#f87171' : railThermalColor(trk.temp_c ?? 70);
+        const x0 = sx(trk.s_m - halfLen), x1 = sx(trk.s_m + halfLen);
+        const ty = sy(trk.y_m);
+        const cx = (x0 + x1) / 2;
+        parts.push(`<line x1="${x0}" y1="${ty}" x2="${x1}" y2="${ty}" stroke="${col}" stroke-width="5.5" stroke-linecap="round"/>`);
+        parts.push(`<line x1="${x0}" y1="${ty-1.5}" x2="${x1}" y2="${ty-1.5}" stroke="#ffffff" stroke-width="1" opacity="0.55"/>`);
+        const stageTag = trk.stage ? ` ${trk.stage}` : '';
+        parts.push(`<rect x="${cx-48}" y="${ty-19}" width="96" height="14" rx="3" fill="rgba(2,6,23,0.82)"/>`);
+        parts.push(`<text x="${cx}" y="${ty-9}" text-anchor="middle" fill="${col}" font-size="10.5" font-weight="700">#${trk.track_id}${stageTag}</text>`);
+      }
+
+      // X-axis meter ticks
+      for (let m = 0; m <= Math.floor(L); m += 50) {
+        const xm = sx(m);
+        parts.push(`<line x1="${xm}" y1="${390-padB}" x2="${xm}" y2="${390-padB+5}" stroke="#475569"/>`);
+        parts.push(`<text x="${xm}" y="${390-padB+18}" text-anchor="middle" fill="#94a3b8" font-size="10.5">${m}m</text>`);
+      }
+      svg.innerHTML = parts.join('');
+    }
+
+    function renderMinimap(st) {
+      if (st.layout_type === 'heavy_rail_u_line' && st.sim_layout) {
+        renderHeavyRailMinimap(st);
+        return;
+      }
+      const svg = document.getElementById('minimapSvg');
+      svg.setAttribute('viewBox', '0 0 1200 152');
+      svg.style.height = '152px';
+      const L = Math.max(st.track_length_m || 15, 1);
+      const W = Math.max(st.track_width_m || 1.5, 0.5);
+      const padX = 48, barW = 1200 - 2 * padX, yTop = 44, yBot = 112;
+      const sx = (s) => padX + Math.max(0, Math.min(1, s / L)) * barW;
+      const sy = (y) => yTop + Math.max(0.08, Math.min(0.92, y / W)) * (yBot - yTop);
+
+      let parts = [];
+      // Camera coverage bars
+      const calEntries = Object.entries(st.calibration || {});
+      calEntries.forEach(([cid, info], idx) => {
+        const [s0, s1] = info.world_range_m || [0, L];
+        const by = 18 + (idx % 2) * 14;
+        const x0 = sx(s0), x1 = sx(s1);
+        parts.push(`<line x1="${x0}" y1="${by}" x2="${x1}" y2="${by}" stroke="#38bdf8" stroke-width="3" opacity="0.8"/>`);
+        parts.push(`<text x="${(x0+x1)/2}" y="${by-4}" text-anchor="middle" fill="#93c5fd" font-size="11">${cid} (${s0}~${s1}m)</text>`);
+      });
+
+      // Track base
+      parts.push(`<rect x="${padX}" y="${yTop}" width="${barW}" height="${yBot-yTop}" rx="6" fill="#1e293b" stroke="#475569"/>`);
+
+      // Overlap zones
+      for (const [o0, o1] of (st.overlap_ranges || [])) {
+        const ox0 = sx(o0), ox1 = sx(o1);
+        parts.push(`<rect x="${ox0}" y="${yTop}" width="${Math.max(2, ox1-ox0)}" height="${yBot-yTop}" fill="rgba(251,191,36,0.18)" stroke="rgba(251,191,36,0.5)" stroke-dasharray="4 3"/>`);
+      }
+
+      // Meter ticks
+      const step = L <= 20 ? 1 : 2;
+      for (let m = 0; m <= Math.floor(L); m += step) {
+        const xm = sx(m);
+        parts.push(`<line x1="${xm}" y1="${yTop}" x2="${xm}" y2="${yBot+6}" stroke="#475569" stroke-width="1"/>`);
+        parts.push(`<text x="${xm}" y="${yBot+22}" text-anchor="middle" fill="#94a3b8" font-size="11">${m}m</text>`);
+      }
+
+      // Tracks
+      for (const trk of (st.tracks || [])) {
+        const col = trk.conflict_alert ? '#f87171' : PALETTE[(trk.track_id - 1) % PALETTE.length];
+        if (trk.trail && trk.trail.length >= 2) {
+          const pts = trk.trail.map(([ts, ty]) => `${sx(ts).toFixed(1)},${sy(ty).toFixed(1)}`).join(' ');
+          parts.push(`<polyline points="${pts}" fill="none" stroke="${col}" stroke-width="2.5" opacity="0.65"/>`);
+        }
+        const tx = sx(trk.s_m), ty = sy(trk.y_m);
+        if (trk.direction === 'FORWARD') {
+          parts.push(`<line x1="${tx}" y1="${ty}" x2="${Math.min(1185, tx+26)}" y2="${ty}" stroke="${col}" stroke-width="2.5"/>`);
+          parts.push(`<polygon points="${Math.min(1192, tx+30)},${ty} ${Math.min(1184, tx+22)},${ty-5} ${Math.min(1184, tx+22)},${ty+5}" fill="${col}"/>`);
+        } else if (trk.direction === 'REVERSE') {
+          parts.push(`<line x1="${tx}" y1="${ty}" x2="${Math.max(15, tx-26)}" y2="${ty}" stroke="${col}" stroke-width="2.5"/>`);
+          parts.push(`<polygon points="${Math.max(8, tx-30)},${ty} ${Math.max(16, tx-22)},${ty-5} ${Math.max(16, tx-22)},${ty+5}" fill="${col}"/>`);
+        }
+        parts.push(`<circle cx="${tx}" cy="${ty}" r="8" fill="${col}" stroke="#0f172a" stroke-width="2"/>`);
+        parts.push(`<text x="${tx}" y="${ty-12}" text-anchor="middle" fill="${col}" font-size="12" font-weight="700">#${trk.track_id} (${trk.s_m.toFixed(1)}m)</text>`);
+      }
+      svg.innerHTML = parts.join('');
+    }
+
+    async function pollState() {
+      try {
+        const st = await fetchJSON('/api/state');
+        lastState = st;
+
+        const isHeavyRail = st.layout_type === 'heavy_rail_u_line';
+        document.getElementById('mTrackLen').textContent = isHeavyRail
+          ? `U型 ${st.track_length_m.toFixed(0)}m × ${st.track_width_m.toFixed(0)}m (轨100m×10cm)`
+          : `${st.track_length_m.toFixed(1)} m`;
+        document.getElementById('mapTitle').innerHTML = isHeavyRail
+          ? `重轨 U 型生产线全局实时态势（每根钢轨 100m×10cm · 冷床宽 200m · 初始 10 根）`
+          : `全局物理轨道实时态势（0.0m ~ <span id="mapLenLabel">${st.track_length_m.toFixed(1)}</span>m · 跨镜无缝接力视图）`;
+        document.getElementById('mapLegend').textContent = isHeavyRail
+          ? `橙红=高温热钢 · 蓝青=冷却后冷钢 · 虚线框=3路相机覆盖与重叠区`
+          : `橙色带 = 跨镜重叠交接区 · 箭头 = 实时运动方向 · 红闪 = 同质目标换位冲突告警`;
+        document.getElementById('mInferMs').textContent = `${st.infer_ms_avg.toFixed(1)} ms`;
+        document.getElementById('mSkewMs').textContent = `${st.max_skew_ms.toFixed(1)} ms`;
+        document.getElementById('mOvErr').textContent = `${st.overlap_stats.mean_cm} cm (P95: ${st.overlap_stats.p95_cm})`;
+        document.getElementById('mTime').textContent = `${st.mono_ts.toFixed(1)} s`;
+
+        const modeBadge = document.getElementById('modeBadge');
+        modeBadge.textContent = st.mode === 'replay' ? 'REPLAY' : (st.is_sim ? 'SIM LIVE' : 'RTSP LIVE');
+        modeBadge.className = 'pill ' + (st.mode === 'replay' ? 'pill-warn' : 'pill-info');
+
+        // Camera health & calibrated range
+        for (const [cid, h] of Object.entries(st.cameras || {})) {
+          const el = document.getElementById(`health_${cid}`);
+          const rng = st.calibration?.[cid]?.world_range_m;
+          const rngStr = rng ? `${rng[0]}~${rng[1]}m · ` : '';
+          if (el) {
+            el.textContent = h.connected ? `${rngStr}${h.fps} FPS` : 'OFFLINE';
+            el.className = 'pill ' + (h.connected ? 'pill-ok' : 'pill-err');
+          }
+        }
+
+        // Recording indicator
+        const isRec = Boolean(st.recording);
+        document.getElementById('btnRecStart').style.display = isRec ? 'none' : '';
+        document.getElementById('btnRecStop').style.display = isRec ? '' : 'none';
+        const recBadge = document.getElementById('recBadge');
+        recBadge.style.display = isRec ? '' : 'none';
+        document.getElementById('statusDot').className = isRec ? 'dot rec' : 'dot';
+        if (isRec) recBadge.textContent = `REC ${st.recording.recorded_batches} 帧`;
+
+        // Replay indicator
+        const inReplay = st.mode === 'replay';
+        document.getElementById('btnBackLive').style.display = inReplay ? '' : 'none';
+        const rpEl = document.getElementById('replayProgress');
+        rpEl.style.display = inReplay ? '' : 'none';
+        if (inReplay && st.replay) {
+          rpEl.textContent = `${st.replay.cursor} / ${st.replay.total} (${st.paused ? '已暂停' : st.replay.speed + 'x'})`;
+        }
+
+        // Sim controls
+        const simCtrl = document.getElementById('simControls');
+        simCtrl.style.display = st.is_sim && !inReplay ? '' : 'none';
+        if (st.is_sim && !simOptionsPopulated) {
+          const sel = document.getElementById('simScenario');
+          sel.innerHTML = '';
+          for (const s of st.available_scenarios || []) {
+            const opt = document.createElement('option');
+            opt.value = s;
+            opt.textContent = s === 'P1_heavy_rail_u_line' ? 'P1_heavy_rail_u_line (重轨U型产线100m×10根)' : s;
+            if (s === st.sim_scenario) opt.selected = true;
+            sel.appendChild(opt);
+          }
+          if (!isHeavyRail) document.getElementById('simLength').value = st.track_length_m;
+          document.getElementById('simLengthWrap').style.display = sel.value === 'P1_heavy_rail_u_line' ? 'none' : 'inline-flex';
+          simOptionsPopulated = true;
+        }
+
+        // Active tracks table
+        document.getElementById('activeCount').textContent = isHeavyRail ? `${st.tracks.length} 根钢轨` : `${st.tracks.length} 个目标`;
+        const tb = document.getElementById('tracksBody');
+        if (!st.tracks.length) {
+          tb.innerHTML = '<tr><td colspan="6" style="color:var(--muted)">暂无活跃目标</td></tr>';
+        } else {
+          tb.innerHTML = st.tracks.map(t => {
+            let dirPill = '<span class="pill pill-info">■ 静止</span>';
+            if (t.direction === 'FORWARD') dirPill = '<span class="pill pill-ok">→ 正向</span>';
+            else if (t.direction === 'REVERSE') dirPill = '<span class="pill pill-warn">← 回走/反向</span>';
+            else if (t.direction === 'TRANSVERSE') dirPill = '<span class="pill pill-info">↓ 冷床横移</span>';
+            const riskPill = t.conflict_alert
+              ? `<span class="pill pill-err">⚠ 换位风险</span>`
+              : (t.stage ? `<span class="pill pill-ok">${t.stage}</span>` : '<span class="pill pill-ok">正常</span>');
+            const posText = isHeavyRail ? `(${t.s_m.toFixed(0)}m, ${t.y_m.toFixed(0)}m)` : `${t.s_m.toFixed(2)} m`;
+            const spdVal = (t.direction === 'TRANSVERSE' && typeof t.vy_mps === 'number') ? t.vy_mps : t.vs_mps;
+            const spdText = `${spdVal >= 0 ? '+' : ''}${spdVal.toFixed(2)}`;
+            return `<tr class="${t.conflict_alert ? 'alert-row' : ''}">
+              <td><strong>#${t.track_id}</strong></td>
+              <td>${posText}</td>
+              <td>${spdText}</td>
+              <td>${dirPill}</td>
+              <td>${t.primary_camera} ${t.active_cameras.length > 1 ? '(重叠)' : ''}</td>
+              <td>${riskPill}</td>
+            </tr>`;
+          }).join('');
+        }
+
+        // Events table
+        const eb = document.getElementById('eventsBody');
+        if (!st.events.length) {
+          eb.innerHTML = '<tr><td colspan="5" style="color:var(--muted)">等待事件...</td></tr>';
+        } else {
+          eb.innerHTML = st.events.map(e => {
+            let cls = 'pill-info';
+            if (e.event_type === 'CAMERA_HANDOVER') cls = 'pill-ok';
+            else if (e.event_type === 'DIRECTION_REVERSAL') cls = 'pill-warn';
+            else if (e.event_type === 'AMBIGUOUS_SWAP_RISK') cls = 'pill-err';
+            return `<tr class="${e.event_type === 'AMBIGUOUS_SWAP_RISK' ? 'alert-row' : ''}">
+              <td>${e.timestamp_s.toFixed(1)}s</td>
+              <td><span class="pill ${cls}">${e.event_type}</span></td>
+              <td>#${e.track_id}</td>
+              <td>${e.s_m.toFixed(2)}m (${e.camera_id})</td>
+              <td style="color:var(--muted)">${JSON.stringify(e.details || {})}</td>
+            </tr>`;
+          }).join('');
+        }
+
+        renderMinimap(st);
+      } catch {}
+    }
+
+    // Button handlers
+    document.getElementById('btnRecStart').onclick = async () => {
+      const tag = document.getElementById('recTag').value || 'field_test';
+      await fetchJSON('/api/record/start', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ tag }) });
+      pollState();
+    };
+    document.getElementById('btnRecStop').onclick = async () => {
+      await fetchJSON('/api/record/stop', { method: 'POST' });
+      await refreshRecordings();
+      pollState();
+    };
+    document.getElementById('btnReplayStart').onclick = async () => {
+      const session_id = document.getElementById('replaySelect').value;
+      if (!session_id) return;
+      const speed = parseFloat(document.getElementById('replaySpeed').value || '1.0');
+      await fetchJSON('/api/replay/start', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ session_id, speed, loop: false }) });
+      pollState();
+    };
+    document.getElementById('btnPause').onclick = async () => {
+      const action = lastState && lastState.paused ? 'resume' : 'pause';
+      await fetchJSON('/api/replay/control', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ action }) });
+      pollState();
+    };
+    document.getElementById('btnStep').onclick = async () => {
+      await fetchJSON('/api/replay/control', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ action: 'step' }) });
+      pollState();
+    };
+    document.getElementById('btnBackLive').onclick = async () => {
+      await fetchJSON('/api/replay/control', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ action: 'stop_to_live' }) });
+      simOptionsPopulated = false;
+      pollState();
+    };
+    document.getElementById('simScenario').onchange = (e) => {
+      document.getElementById('simLengthWrap').style.display = e.target.value === 'P1_heavy_rail_u_line' ? 'none' : 'inline-flex';
+    };
+    document.getElementById('btnApplySim').onclick = async () => {
+      const scenario = document.getElementById('simScenario').value;
+      const body = scenario === 'P1_heavy_rail_u_line'
+        ? { scenario }
+        : { scenario, track_length_m: parseFloat(document.getElementById('simLength').value || '15') };
+      await fetchJSON('/api/sim/update', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
+      pollState();
+    };
+
+    // Interactive 4-point Calibration Modal
+    const calModal = document.getElementById('calModal');
+    const calCanvas = document.getElementById('calCanvas');
+    const calCtx = calCanvas.getContext('2d');
+    let calCamId = 'cam_1';
+    let calImg = new Image();
+    let calImgPts = [];
+    let calWorldPts = [];
+
+    function drawCalCanvas() {
+      calCtx.clearRect(0, 0, calCanvas.width, calCanvas.height);
+      if (calImg.complete && calImg.naturalWidth > 0) {
+        calCtx.drawImage(calImg, 0, 0, calCanvas.width, calCanvas.height);
+      }
+      if (calImgPts.length >= 2) {
+        calCtx.strokeStyle = '#38bdf8';
+        calCtx.lineWidth = 2;
+        calCtx.beginPath();
+        calImgPts.forEach(([u, v], i) => {
+          if (i === 0) calCtx.moveTo(u, v);
+          else calCtx.lineTo(u, v);
+        });
+        if (calImgPts.length === 4) calCtx.closePath();
+        calCtx.stroke();
+      }
+      calImgPts.forEach(([u, v], i) => {
+        calCtx.fillStyle = '#fbbf24';
+        calCtx.beginPath();
+        calCtx.arc(u, v, 6, 0, Math.PI * 2);
+        calCtx.fill();
+        calCtx.fillStyle = '#0f172a';
+        calCtx.font = 'bold 11px sans-serif';
+        calCtx.fillText(`P${i+1}`, u + 8, v - 6);
+      });
+    }
+
+    function renderCalForm() {
+      const form = document.getElementById('calPointsForm');
+      form.innerHTML = [0,1,2,3].map(i => {
+        const ip = calImgPts[i] || ['--', '--'];
+        const wp = calWorldPts[i] || [0, 0];
+        return `<div class="pt-row">
+          <strong>P${i+1}</strong>
+          <span>${typeof ip[0] === 'number' ? `${ip[0].toFixed(0)}, ${ip[1].toFixed(0)}` : '待点击'}</span>
+          <input type="number" step="0.1" id="ws_${i}" value="${wp[0]}" />
+          <input type="number" step="0.1" id="wy_${i}" value="${wp[1]}" />
+        </div>`;
+      }).join('');
+    }
+
+    async function loadCalSnapshot() {
+      calImg = new Image();
+      calImg.onload = () => {
+        calCanvas.width = calImg.naturalWidth;
+        calCanvas.height = calImg.naturalHeight;
+        drawCalCanvas();
+      };
+      calImg.src = `/api/snapshot/${calCamId}?raw=true&t=${Date.now()}`;
+    }
+
+    window.openCalibration = (camId) => {
+      calCamId = camId;
+      document.getElementById('calModalTitle').textContent = `载体共面 4 点单应性标定 · ${camId}`;
+      document.getElementById('calFeedback').textContent = '';
+      const info = lastState?.calibration?.[camId];
+      calImgPts = info ? info.image_points.map(p => [p[0], p[1]]) : [];
+      calWorldPts = info ? info.world_points.map(p => [p[0], p[1]]) : [[0,0],[6,0],[6,1],[0,1]];
+      renderCalForm();
+      loadCalSnapshot();
+      calModal.showModal();
+    };
+
+    calCanvas.addEventListener('click', (e) => {
+      const rect = calCanvas.getBoundingClientRect();
+      const u = (e.clientX - rect.left) * (calCanvas.width / rect.width);
+      const v = (e.clientY - rect.top) * (calCanvas.height / rect.height);
+      if (calImgPts.length >= 4) calImgPts = [];
+      calImgPts.push([u, v]);
+      renderCalForm();
+      drawCalCanvas();
+    });
+
+    document.getElementById('btnRefreshSnap').onclick = loadCalSnapshot;
+    document.getElementById('btnResetPts').onclick = () => { calImgPts = []; renderCalForm(); drawCalCanvas(); };
+    document.getElementById('calCloseBtn').onclick = () => calModal.close();
+    calModal.addEventListener('click', (e) => { if (e.target === calModal) calModal.close(); });
+
+    document.getElementById('btnSaveCal').onclick = async () => {
+      if (calImgPts.length !== 4) {
+        document.getElementById('calFeedback').textContent = '请先在左侧画面点满 4 个标定点';
+        return;
+      }
+      const wpts = [0,1,2,3].map(i => [
+        parseFloat(document.getElementById(`ws_${i}`).value || '0'),
+        parseFloat(document.getElementById(`wy_${i}`).value || '0'),
+      ]);
+      const diag = await fetchJSON(`/api/calibration/${calCamId}`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ image_points: calImgPts, world_points: wpts, save_to_file: true })
+      });
+      document.getElementById('calFeedback').textContent = `已保存! 重投影误差: ${diag.reproj_error_px}px / ${(diag.reproj_error_m*100).toFixed(1)}cm`;
+      pollState();
+    };
+
+    refreshRecordings();
+    pollState();
+    setInterval(pollState, 350);
+    setInterval(refreshRecordings, 5000);
+  </script>
+</body>
+</html>

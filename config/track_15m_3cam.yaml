@@ -1,0 +1,69 @@
+scene:
+  name: "15m_3cam_rtsp_laptop_poc"
+  track_length_m: 15.0          # 可配置总移动距离（米），支持 6m / 10m / 15m / 25m 等
+  track_width_m: 1.5            # 通道横向宽度（米）
+  fps: 12                       # 纯 CPU 推荐 10~15 FPS
+  max_sync_skew_ms: 150.0       # 3路帧时间偏移告警阈值（毫秒）
+
+detector:
+  backend: "onnx_yolo"          # onnx_yolo | ultralytics_yolo | sim_detector
+  model_path: "models/yolo11n.onnx"
+  imgsz: 480                    # 纯 CPU 推荐 416 或 480（精度优先可改 640）
+  num_threads: 4                # ONNX Runtime CPU 线程数（按主机物理核数调整）
+  use_track_roi: true           # 仅检测标定轨道带周边区域，提速并过滤无关背景
+  roi_margin_px: 80             # 轨道 ROI 外扩像素
+  target_classes: ["laptop"]    # 默认检测笔记本电脑（COCO id=63）
+  conf_threshold: 0.35
+  iou_threshold: 0.45
+
+tracker:
+  merge_distance_m: 0.70        # 重叠区两路相机观测归并为同一实体的最大物理距离（米）
+  merge_lateral_m: 0.40         # 重叠区横向归并最大距离（米，兼顾多列并行不串道）
+  max_match_distance_m: 1.35    # 帧间关联最大物理距离门控（米）
+  min_safe_spacing_m: 0.90      # 两台相同物体间距小于此值且遮挡/代价接近时触发换位告警
+  ambiguity_margin_m: 0.25      # 次优匹配代价与最优匹配代价差值小于此值则标定歧义告警
+  max_lost_seconds: 2.0         # 短暂遮挡/丢检的卡尔曼惯性预测时长（秒）
+  min_confirm_hits: 3           # 连续命中帧数确认新目标（防闪烁误检）
+  process_noise: 0.45           # 卡尔曼过程噪声（加速度扰动）
+  measurement_noise: 0.08       # 卡尔曼测量噪声（米）
+  direction:
+    speed_start_mps: 0.12       # 启动判向速度阈值（m/s）
+    speed_stop_mps: 0.05        # 停止迟滞阈值（m/s，防抖动）
+    window_seconds: 0.60        # 滑动窗口位移验证时长（秒）
+    min_displacement_m: 0.15    # 窗口内最小有效位移（米）
+
+recording:
+  output_dir: "recordings"
+  codec: "mp4v"                 # Windows / Ubuntu 通用编码
+  auto_save_config: true
+
+cameras:
+  - id: "cam_1"
+    name: "摄像头 1 (0.0m ~ 6.0m)"
+    # 现场请替换为真实 RTSP 子码流地址，如海康:
+    # rtsp://admin:password@192.168.1.101:554/Streaming/Channels/102
+    source: "rtsp://admin:password@192.168.1.101:554/Streaming/Channels/102"
+    rtsp_transport: "tcp"
+    reconnect_interval_s: 2.0
+    world_range_m: [0.0, 6.0]
+    # 载体共面 4 点标定（将载有笔记本的小推车/滑板依次推到 4 个刻度点，在 Web 标定台点击笔记本底部中心）
+    image_points: [[100, 320], [540, 320], [510, 200], [130, 200]]
+    world_points: [[0.0, 0.0], [6.0, 0.0], [6.0, 1.0], [0.0, 1.0]]
+
+  - id: "cam_2"
+    name: "摄像头 2 (4.5m ~ 10.5m)"
+    source: "rtsp://admin:password@192.168.1.102:554/Streaming/Channels/102"
+    rtsp_transport: "tcp"
+    reconnect_interval_s: 2.0
+    world_range_m: [4.5, 10.5]
+    image_points: [[100, 320], [540, 320], [510, 200], [130, 200]]
+    world_points: [[4.5, 0.0], [10.5, 0.0], [10.5, 1.0], [4.5, 1.0]]
+
+  - id: "cam_3"
+    name: "摄像头 3 (9.0m ~ 15.0m)"
+    source: "rtsp://admin:password@192.168.1.103:554/Streaming/Channels/102"
+    rtsp_transport: "tcp"
+    reconnect_interval_s: 2.0
+    world_range_m: [9.0, 15.0]
+    image_points: [[100, 320], [540, 320], [510, 200], [130, 200]]
+    world_points: [[9.0, 0.0], [15.0, 0.0], [15.0, 1.0], [9.0, 1.0]]

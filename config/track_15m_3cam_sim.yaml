@@ -1,0 +1,67 @@
+scene:
+  name: "15m_3cam_sim_benchmark"
+  track_length_m: 15.0          # 可自由配置任意米数（如 10.0 / 15.0 / 25.0），仿真器自动适配
+  track_width_m: 1.5
+  fps: 15
+  max_sync_skew_ms: 150.0
+
+simulator:
+  scenario: "S2_three_identical_forward"   # S1..S7 可切换
+  frame_width: 640
+  frame_height: 360
+  pixel_noise_std: 1.8                     # 模拟真实检测框抖动（像素）
+  drop_prob: 0.01                          # 模拟偶发单帧漏检率
+
+detector:
+  backend: "sim_detector"       # 零权重仿真检测器，开箱即可验证全链路
+  model_path: "models/yolo11n.onnx"
+  imgsz: 480
+  num_threads: 4
+  use_track_roi: false
+  roi_margin_px: 60
+  target_classes: ["laptop"]
+  conf_threshold: 0.35
+  iou_threshold: 0.45
+
+tracker:
+  merge_distance_m: 0.70
+  merge_lateral_m: 0.40
+  max_match_distance_m: 1.35
+  min_safe_spacing_m: 0.90
+  ambiguity_margin_m: 0.25
+  max_lost_seconds: 2.0
+  min_confirm_hits: 3
+  process_noise: 0.45
+  measurement_noise: 0.08
+  direction:
+    speed_start_mps: 0.12
+    speed_stop_mps: 0.05
+    window_seconds: 0.60
+    min_displacement_m: 0.15
+
+recording:
+  output_dir: "recordings"
+  codec: "mp4v"
+  auto_save_config: true
+
+cameras:
+  - id: "cam_1"
+    name: "仿真摄像头 1 (0.0m ~ 6.0m)"
+    source: "sim://cam_1"
+    world_range_m: [0.0, 6.0]
+    image_points: [[60, 300], [580, 300], [530, 155], [110, 155]]
+    world_points: [[0.0, 0.0], [6.0, 0.0], [6.0, 1.5], [0.0, 1.5]]
+
+  - id: "cam_2"
+    name: "仿真摄像头 2 (4.5m ~ 10.5m)"
+    source: "sim://cam_2"
+    world_range_m: [4.5, 10.5]
+    image_points: [[60, 300], [580, 300], [530, 155], [110, 155]]
+    world_points: [[4.5, 0.0], [10.5, 0.0], [10.5, 1.5], [4.5, 1.5]]
+
+  - id: "cam_3"
+    name: "仿真摄像头 3 (9.0m ~ 15.0m)"
+    source: "sim://cam_3"
+    world_range_m: [9.0, 15.0]
+    image_points: [[60, 300], [580, 300], [530, 155], [110, 155]]
+    world_points: [[9.0, 0.0], [15.0, 0.0], [15.0, 1.5], [9.0, 1.5]]

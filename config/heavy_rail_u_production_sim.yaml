@@ -1,0 +1,72 @@
+scene:
+  name: "heavy_rail_u_production_sim"
+  layout_type: "heavy_rail_u_line"
+  track_length_m: 420.0         # U型重轨厂区长度（米）：含100m钢轨全长、200m冷床与回走精整1/2号线
+  track_width_m: 255.0          # U型厂区横向跨度（米）：含200m宽步进链式冷床 + 1/2号线分流
+  rail_length_m: 100.0          # 每根钢轨长 100m
+  rail_width_m: 0.10            # 每根钢轨宽 10cm (0.10m)
+  cooling_bed_width_m: 200.0    # 冷床缓冲区宽度 200m
+  initial_rails: 10             # 初始状态 10 根钢轨分布于产线各工位
+  fps: 15
+  max_sync_skew_ms: 150.0
+
+simulator:
+  scenario: "P1_heavy_rail_u_line"
+  frame_width: 640
+  frame_height: 360
+  pixel_noise_std: 0.6
+  drop_prob: 0.0
+  duration_s: 90.0
+
+detector:
+  backend: "heavy_rail_sim_detector"
+  use_track_roi: false
+  target_classes: ["steel_rail"]
+  conf_threshold: 0.35
+  iou_threshold: 0.45
+
+tracker:
+  merge_distance_m: 16.0
+  merge_lateral_m: 10.0
+  max_match_distance_m: 24.0
+  min_safe_spacing_m: 12.0
+  ambiguity_margin_m: 4.0
+  max_lost_seconds: 1.5
+  min_confirm_hits: 2
+  process_noise: 4.5
+  measurement_noise: 0.9
+  direction:
+    speed_start_mps: 0.8
+    speed_stop_mps: 0.3
+    window_seconds: 0.6
+    min_displacement_m: 0.6
+
+recording:
+  output_dir: "recordings"
+  codec: "mp4v"
+  auto_save_config: true
+
+cameras:
+  - id: "cam_1"
+    name: "生产摄像头 1 · 热轧出炉与冷床前段 (Y: 0~105m)"
+    source: "sim://heavy_rail/cam_1"
+    world_range_m: [0.0, 420.0]
+    world_y_range_m: [0.0, 105.0]
+    image_points: [[24, 44], [616, 44], [616, 336], [24, 336]]
+    world_points: [[0.0, 0.0], [420.0, 0.0], [420.0, 105.0], [0.0, 105.0]]
+
+  - id: "cam_2"
+    name: "生产摄像头 2 · 200m冷床后段与方钢翻转90° (Y: 60~245m)"
+    source: "sim://heavy_rail/cam_2"
+    world_range_m: [290.0, 425.0]
+    world_y_range_m: [60.0, 245.0]
+    image_points: [[160, 36], [620, 36], [620, 340], [160, 340]]
+    world_points: [[290.0, 60.0], [425.0, 60.0], [425.0, 245.0], [290.0, 245.0]]
+
+  - id: "cam_3"
+    name: "生产摄像头 3 · 矫直/表检/探伤/冲孔与1/2号线 (Y: 165~255m)"
+    source: "sim://heavy_rail/cam_3"
+    world_range_m: [0.0, 420.0]
+    world_y_range_m: [165.0, 255.0]
+    image_points: [[24, 40], [616, 40], [616, 336], [24, 336]]
+    world_points: [[0.0, 165.0], [420.0, 165.0], [420.0, 255.0], [0.0, 255.0]]
