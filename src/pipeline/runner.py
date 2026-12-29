@@ -62,6 +62,13 @@ class TrackingPipeline:
         det_cfg = cfg.get("detector", {})
         self.use_track_roi = bool(det_cfg.get("use_track_roi", False))
         self.roi_margin_px = int(det_cfg.get("roi_margin_px", 80))
+        self.strict_polygon_filter = bool(det_cfg.get("strict_polygon_filter", False))
+        self.polygon_margin_px = float(det_cfg.get("polygon_margin_px", 12.0))
+        self.lateral_pad_m = (
+            float(det_cfg["lateral_pad_m"])
+            if "lateral_pad_m" in det_cfg and det_cfg["lateral_pad_m"] is not None
+            else None
+        )
 
         self.calibrators: dict[str, CameraCalibrator] = {}
         for cam in cfg.get("cameras", []):
@@ -124,12 +131,22 @@ class TrackingPipeline:
             roi = cal.compute_roi_bbox(w, h) if self.use_track_roi else None
             detections = self.detector.detect(pkt.frame, roi_bbox=roi)
             for det in detections:
+                # Optional strict floor-polygon check (rejects side glass wall mirror reflections in corridors)
+                if self.strict_polygon_filter and not cal.is_inside_calibrated_polygon(
+                    det.anchor_uv[0], det.anchor_uv[1], margin_px=self.polygon_margin_px
+                ):
+                    continue
                 s_m, y_m = cal.pixel_to_world(*det.anchor_uv)
                 # Filter out detections far outside the camera's calibrated zone
-                pad_m = 4.0 if cal.world_y_range_m is not None else 0.8
-                if not cal.is_in_world_range(s_m, pad_m=pad_m, y_m=y_m):
+                pad_s = 4.0 if cal.world_y_range_m is not None else 0.8
+                pad_y = (
+                    self.lateral_pad_m
+                    if self.lateral_pad_m is not None
+                    else (4.0 if cal.world_y_range_m is not None else 0.6)
+                )
+                if not cal.is_in_world_range(s_m, pad_m=pad_s, y_m=y_m):
                     continue
-                if y_m < -pad_m or y_m > self.track_width_m + pad_m:
+                if y_m < -pad_y or y_m > self.track_width_m + pad_y:
                     continue
                 raw_obs.append(
                     CameraObservation(

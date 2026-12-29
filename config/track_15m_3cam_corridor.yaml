@@ -1,0 +1,72 @@
+scene:
+  name: "15m_3cam_axial_corridor_rtsp"
+  track_length_m: 15.0          # 走廊总跟踪距离（米），3 台纵拍摄像头每台覆盖约 6m、重叠 1.5m
+  track_width_m: 1.4            # 走廊有效通行净宽（米，按实际地砖测量填写）
+  fps: 12                       # 纯 CPU 推荐 10~15 FPS
+  max_sync_skew_ms: 150.0       # 3 路帧时间偏移告警阈值（毫秒）
+
+detector:
+  backend: "onnx_yolo"          # onnx_yolo | ultralytics_yolo
+  model_path: "models/yolo11n.onnx"
+  imgsz: 480                    # 配合紧贴走廊 ROI 裁剪，等效分辨率相当于整帧 960+
+  num_threads: 4                # ONNX Runtime CPU 线程数
+  use_track_roi: true           # 【纵拍必开】裁掉两侧墙面与玻璃幕墙，大幅提升远端小笔记本检出率
+  roi_margin_px: 35             # 水平紧裁剪外扩像素（纵向顶部会自动保留充足高度防截断）
+  strict_polygon_filter: true   # 【玻璃走廊必开】仅保留锚点落在标定地面四边形内的目标，屏蔽玻璃倒影
+  polygon_margin_px: 12.0       # 四边形外扩容差（像素）
+  lateral_pad_m: 0.22           # 横向物理容差（米），防止贴墙玻璃镜像生成幽灵 ID
+  target_classes: ["laptop"]    # 默认检测笔记本电脑（COCO id=63）
+  conf_threshold: 0.40          # 略高于默认 0.35，抑制深色茶几/地砖反光误检
+  iou_threshold: 0.45
+
+tracker:
+  merge_distance_m: 1.00        # 纵拍远端纵深透视压缩较大，重叠区纵向归并阈值放宽至 1.0m
+  merge_lateral_m: 0.40         # 纵拍横向精度高，保持 0.40m 即可精准分道
+  max_match_distance_m: 1.60    # 兼容远端纵深抖动与推车启停加速度
+  min_safe_spacing_m: 0.90      # 同质目标近距遮挡换位守卫阈值
+  ambiguity_margin_m: 0.25
+  max_lost_seconds: 2.5         # 纵拍返程/扶手短暂遮挡时的惯性预测保持时长（秒）
+  min_confirm_hits: 3
+  process_noise: 0.45
+  measurement_noise: 0.12       # 纵拍远端测量噪声略高于侧拍
+  direction:
+    speed_start_mps: 0.12
+    speed_stop_mps: 0.05
+    window_seconds: 0.60
+    min_displacement_m: 0.15
+
+recording:
+  output_dir: "recordings"
+  codec: "mp4v"
+  auto_save_config: true
+
+cameras:
+  # 纵拍标定提示（参考 1280x720 画面，实测请在 Web 控制台点击「4 点共面标定」按地砖缝重标）：
+  # 顺时针/逆时针依次点选有效走廊地面 4 角：近左 (s0,0) -> 近右 (s0,W) -> 远右 (s1,W) -> 远左 (s1,0)
+  # 注意避开右侧玻璃幕墙与障碍物（如茶几/座椅），重叠区系统会自动优先信任更近、像素更清晰的镜头。
+  - id: "cam_1"
+    name: "纵拍摄像头 1 (0.0m ~ 6.0m)"
+    source: "rtsp://admin:password@192.168.1.101:554/Streaming/Channels/102"
+    rtsp_transport: "tcp"
+    reconnect_interval_s: 2.0
+    world_range_m: [0.0, 6.0]
+    image_points: [[410, 700], [820, 700], [660, 210], [540, 210]]
+    world_points: [[0.0, 0.0], [0.0, 1.4], [6.0, 1.4], [6.0, 0.0]]
+
+  - id: "cam_2"
+    name: "纵拍摄像头 2 (4.5m ~ 10.5m)"
+    source: "rtsp://admin:password@192.168.1.102:554/Streaming/Channels/102"
+    rtsp_transport: "tcp"
+    reconnect_interval_s: 2.0
+    world_range_m: [4.5, 10.5]
+    image_points: [[410, 700], [820, 700], [660, 210], [540, 210]]
+    world_points: [[4.5, 0.0], [4.5, 1.4], [10.5, 1.4], [10.5, 0.0]]
+
+  - id: "cam_3"
+    name: "纵拍摄像头 3 (9.0m ~ 15.0m)"
+    source: "rtsp://admin:password@192.168.1.103:554/Streaming/Channels/102"
+    rtsp_transport: "tcp"
+    reconnect_interval_s: 2.0
+    world_range_m: [9.0, 15.0]
+    image_points: [[410, 700], [820, 700], [660, 210], [540, 210]]
+    world_points: [[9.0, 0.0], [9.0, 1.4], [15.0, 1.4], [15.0, 0.0]]

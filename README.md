@@ -52,11 +52,14 @@ python scripts/export_onnx.py --model yolo11n.pt --imgsz 480 --output models/yol
 
 ### 3. 启动现场 RTSP 服务
 ```bash
-# Ubuntu
+# 侧拍视角（默认）
 ./start_ubuntu.sh config/track_15m_3cam.yaml
 
+# 纵拍走廊视角（推荐用于沿通道迎面透视、带侧墙玻璃幕墙的走廊机位：自动开启紧裁剪 ROI、多边形屏蔽玻璃倒影及近距高权重融合）
+./start_ubuntu.sh config/track_15m_3cam_corridor.yaml
+
 # Windows
-start_windows.bat config\track_15m_3cam.yaml
+start_windows.bat config\track_15m_3cam_corridor.yaml
 ```
 
 ### 4. 5 分钟「小车共面 4 点标定」（消除斜拍高度视差）

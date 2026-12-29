@@ -49,3 +49,59 @@ def test_overlap_ranges_and_configurable_track_length() -> None:
     assert cfg_25["scene"]["track_length_m"] == 25.0
     assert cfg_25["cameras"][0]["world_range_m"] == [0.0, 10.0]
     assert cfg_25["cameras"][2]["world_range_m"] == [15.0, 25.0]
+
+
+def test_axial_corridor_resolution_weighting_and_glass_reflection_rejection() -> None:
+    import numpy as np
+
+    from src.detection.detector import BaseDetector, Detection
+    from src.pipeline.runner import TrackingPipeline
+    from src.video.sources import FramePacket, SyncedFrameBatch
+
+    cfg = load_config(PROJECT_ROOT / "config" / "track_15m_3cam_corridor.yaml")
+    cals = {
+        c["id"]: CameraCalibrator(c["id"], c["image_points"], c["world_points"], c["world_range_m"])
+        for c in cfg["cameras"]
+    }
+    cam1, cam2 = cals["cam_1"], cals["cam_2"]
+
+    # Axial corridor view must auto-detect strong perspective foreshortening
+    assert cam1._axial_ratio > 2.0
+    # Near end (s=1.0m) has much higher fusion weight than far end (s=5.5m)
+    assert cam1.center_weight(1.0, 0.7) > cam1.center_weight(5.5, 0.7) * 1.8
+    # In overlap zone s=5.2m: cam_2 (near) must outweigh cam_1 (far)
+    assert cam2.center_weight(5.2, 0.7) > cam1.center_weight(5.2, 0.7) * 1.5
+
+    # Real cart anchor on corridor floor vs mirror reflection on right glass wall
+    real_uv = cam1.world_to_pixel(2.5, 0.7)
+    glass_reflection_uv = cam1.world_to_pixel(2.5, 2.0)  # 0.6m outside right glass edge
+    assert cam1.is_inside_calibrated_polygon(*real_uv, margin_px=12.0)
+    assert not cam1.is_inside_calibrated_polygon(*glass_reflection_uv, margin_px=12.0)
+
+    # End-to-end pipeline check: glass reflection must be dropped, leaving only 1 real track
+    class StubCorridorDetector(BaseDetector):
+        def detect(self, frame, roi_bbox=None):
+            return [
+                Detection((real_uv[0] - 20, real_uv[1] - 30, real_uv[0] + 20, real_uv[1]), 0.92, "laptop", real_uv),
+                Detection(
+                    (glass_reflection_uv[0] - 20, glass_reflection_uv[1] - 30, glass_reflection_uv[0] + 20, glass_reflection_uv[1]),
+                    0.85,
+                    "laptop",
+                    glass_reflection_uv,
+                ),
+            ]
+
+    cfg["tracker"]["min_confirm_hits"] = 1
+    pipeline = TrackingPipeline(cfg, detector=StubCorridorDetector(), base_dir=PROJECT_ROOT)
+    blank = np.zeros((720, 1280, 3), dtype=np.uint8)
+    batch = SyncedFrameBatch(
+        batch_idx=1,
+        mono_ts=0.1,
+        wall_ts=1.0,
+        frames={"cam_1": FramePacket("cam_1", blank, 0.1, 1.0, 1, True)},
+        max_skew_ms=0.0,
+    )
+    res = pipeline.process_batch(batch, draw_annotations=False)
+    assert len(res.tracks) == 1
+    assert res.tracks[0].s_m == pytest.approx(2.5, abs=0.1)
+    assert res.tracks[0].y_m == pytest.approx(0.7, abs=0.1)
